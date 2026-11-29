@@ -230,36 +230,91 @@
       sortie.replaceChildren(el('p', 'note', 'Chargement…'));
       const n = QUESTIONS.length, lui = norm(PRENOM_LUI), jours = [];
       for (let k = 1; k <= Math.min(decalage, 60); k++) { const d = new Date(aujourdhui); d.setDate(d.getDate() - k); jours.push({ k, d }); }
+      // Si la fonction « voir_historique » existe dans Supabase, elle donne accès aux réponses des jours passés
+      // même quand l'un de vous n'avait pas répondu. Sinon, on utilise « voir » comme avant.
+      let histo = false;
+      if (jours.length) {
+        try { histo = !(await client.rpc('voir_historique', { p_code: code, p_jour: jours[0].d.toLocaleDateString('en-CA') })).error; } catch (e) {}
+      }
       const res = await Promise.all(jours.map(async ({ k, d }) => {
         try {
-          const { data, error } = await client.rpc('voir', { p_code: code, p_jour: d.toLocaleDateString('en-CA') });
-          return { k, d, data: error ? null : data };
+          const r = await client.rpc(histo ? 'voir_historique' : 'voir', { p_code: code, p_jour: d.toLocaleDateString('en-CA') });
+          return { k, d, data: r.error ? null : r.data };
         } catch (e) { return { k, d, data: null }; }
       }));
       sortie.replaceChildren();
       let nb = 0;
       res.forEach(({ k, d, data }) => {
-        if (!data || !data.some((l) => l.revele)) return;
         nb++;
+        const rows = data || [];
+        const revele = histo || rows.some((l) => l.revele), mienne = rows.find((l) => l.prenom === moi);
         const jourEl = el('section'); jourEl.style.marginBottom = '2.5rem';
         jourEl.append(el('p', 'date', d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })));
         const q = el('h2', null, QUESTIONS[(((decalage - k) % n) + n) % n]);
         q.style.cssText = 'font-family:Fraunces,Georgia,serif;font-weight:600;font-size:1.3rem;line-height:1.3;margin:0 0 1.1rem';
         jourEl.append(q);
         const rep = el('div', 'reponses');
-        [...data].sort((a, b) => (norm(b.prenom) === lui) - (norm(a.prenom) === lui)).forEach((row, i) => {
-          const cle = dateCle(row);
-          const h = cle ? ' · à ' + new Date(row[cle]).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
-          const c = carte(i ? 'carte autre' : 'carte', row.prenom + h, row.texte);
-          habiller(c.querySelector('.nom'), row.prenom);
+        const heure = (row) => { const cle = dateCle(row); return cle ? ' · à ' + new Date(row[cle]).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''; };
+        [moi, autre].sort((x, y) => (norm(y) === lui) - (norm(x) === lui)).forEach((nom, i) => {
+          const row = rows.find((l) => l.prenom === nom);
+          let c;
+          if (row && (revele || nom === moi)) c = carte(i ? 'carte autre' : 'carte', nom + heure(row), row.texte);
+          else {
+            c = el('div', 'scelle');
+            const msg = nom === moi ? 'Tu n’as pas répondu ce jour-là.'
+              : mienne ? 'Pas de réponse de ' + nom + ' ce jour-là.'
+              : 'Rien à afficher : sa réponse n’est visible qu’une fois que vous avez répondu tous les deux.';
+            c.append(el('p', 'nom', nom), el('p', 'texte', msg));
+          }
+          habiller(c.querySelector('.nom'), nom);
           rep.append(c);
         });
         jourEl.append(rep);
         sortie.append(jourEl);
       });
-      if (!nb) sortie.append(el('p', 'note', 'Pas encore de réponses à afficher : l’historique se remplit dès le lendemain de la première question.'));
+      if (!nb) sortie.append(el('p', 'note', 'Pas encore d’historique : il se remplit dès le lendemain de la première question.'));
     });
   }
+
+  // Règle « pas de triche » : refuse l'envoi d'une réponse avec des émojis ou de la ponctuation en rafale.
+  // Chaque clic sur « Envoyer ma réponse » bloqué affiche le message suivant de la liste.
+  const REGLE = {
+    emojiIdentique: 5,       // même émoji répété au moins 5 fois
+    exclamationsTotal: 5,    // au moins 5 points d'exclamation au total
+    exclamationsSuite: 5,    // 5 signes ! ou ? à la suite (« !!!!! », « ?!?!? »)
+    memeCaractereSuite: 5,   // « ouiiiii », « ...... » : même caractère (hors chiffres) 5 fois à la suite
+    seulementElle: false     // true : la règle ne s'applique qu'à Hind, pas à toi
+  };
+  const MESSAGES_TRICHE = [
+    'Je te vois, tu triches. 👀',
+    'Les émojis, c’est comme le sucre : en ce moment, on est au régime.',
+    'Tu peux t’exclamer une fois, mais pas 15.',
+    'Parle-moi avec tes mots, que je puisse te comprendre le mieux possible.',
+    'Dernier avertissement. C’est pas de ma faute.',
+    'Allez, courage : des mots, rien que des mots.'
+  ];
+  let nbBlocages = 0;
+  function triche(texte) {
+    const emojis = texte.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
+    const compte = {};
+    for (const e of emojis) { compte[e] = (compte[e] || 0) + 1; if (compte[e] >= REGLE.emojiIdentique) return true; }
+    if ((texte.match(/!/g) || []).length >= REGLE.exclamationsTotal) return true;
+    if (new RegExp('[!?]{' + REGLE.exclamationsSuite + ',}').test(texte)) return true;
+    if (new RegExp('([^\\d\\s])\\1{' + (REGLE.memeCaractereSuite - 1) + ',}', 'u').test(texte)) return true;
+    return false;
+  }
+  scene.addEventListener('click', (e) => {
+    const btn = e.target.closest && e.target.closest('button');
+    const zone = scene.querySelector('textarea');
+    if (!btn || !zone || btn.disabled || !btn.parentNode.contains(zone)) return;
+    if (REGLE.seulementElle && norm(moi) === norm(PRENOM_LUI)) return;
+    if (!triche(zone.value)) return;
+    e.stopPropagation(); e.preventDefault();
+    const msg = scene.querySelector('.erreur');
+    if (msg) msg.textContent = MESSAGES_TRICHE[nbBlocages % MESSAGES_TRICHE.length];
+    nbBlocages++;
+    zone.focus();
+  }, true);
 
   new MutationObserver(() => { tetes(); injecter(); heures(); historique(); }).observe(scene, { childList: true });
   tetes();
