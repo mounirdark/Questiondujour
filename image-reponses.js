@@ -286,11 +286,11 @@
     seulementElle: false     // true : la règle ne s'applique qu'à Hind, pas à toi
   };
   const MESSAGES_TRICHE = [
-    'Je te vois, tu triches. 👀',
-    'Les émojis, c’est comme le sucre : en ce moment, on est au régime.',
-    'Tu peux t’exclamer une fois, mais pas 15.',
-    'Parle-moi avec tes mots, que je puisse te comprendre le mieux possible.',
-    'Dernier avertissement. C’est pas de ma faute.',
+    'Je te vois, tu triches ',
+    'Les émojis, c’est comme le sucre : on est au régime',
+    'Tu peux t’exclamer une fois, mais pas 15',
+    'Parle-moi avec des mots',
+    'Dernier avertissement',
     'Allez, courage : des mots, rien que des mots.'
   ];
   let nbBlocages = 0;
